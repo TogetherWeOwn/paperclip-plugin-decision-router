@@ -80,6 +80,39 @@ describe("planRetry", () => {
     expect(plan.notBefore).toBe(new Date(new Date(recent).getTime() + RETRY_BACKOFF_BASE_MS).toISOString());
   });
 
+  it("fires at the exact eligibility timestamp without deferring or advancing the attempt", async () => {
+    const retryInput = input({
+      item: { issueId: "issue-1", sourceId: "run-1", pendingSince: "2026-10-03T17:30:00Z" },
+      attempt: 2,
+      firedKeys: new Set(["decision-router/retry/run-1/attempt-1"]),
+      applyMutations: true,
+    });
+    expect(planRetry({ ...retryInput, nowMs: NOW - 1 })).toMatchObject({
+      action: "defer",
+      attempt: 2,
+      notBefore: "2026-10-03T18:00:00.000Z",
+    });
+
+    const plan = planRetry(retryInput);
+    expect(plan).toMatchObject({
+      action: "fire",
+      issueId: "issue-1",
+      runKey: "failed-run:run-1",
+      attempt: 2,
+      maxAttempts: 2,
+      idempotencyKey: "decision-router/retry/run-1/attempt-2",
+    });
+    const fired: string[] = [];
+    const outcomes = await applyRetryPlans([plan], {
+      applyMutations: true,
+      fire: async (retry) => {
+        fired.push(retry.idempotencyKey);
+      },
+    });
+    expect(fired).toEqual(["decision-router/retry/run-1/attempt-2"]);
+    expect(outcomes).toEqual([{ plan, applied: true }]);
+  });
+
   it("skips exhausted attempts without proposing", () => {
     const plan = planRetry(input({ attempt: 3 }));
     expect(plan.action).toBe("skip");
